@@ -1,6 +1,6 @@
 require 'spec_helper'
+require 'addressable/uri'
 require 'net/http'
-require 'timeout'
 require 'uri'
 require 'capybara/rspec'
 require 'selenium-webdriver'
@@ -24,6 +24,37 @@ Capybara.register_driver :chrome do |app|
     options: options,
   )
 end
+
+# Workaround for Capybara <= 3.40.0 with Chrome 158+:
+# Chrome 158 rejects `origin: '*'` in `Storage.clearDataForOrigin` (https://github.com/teamcapybara/capybara/issues/2865).
+if Gem::Version.new(Capybara::VERSION) <= Gem::Version.new('3.40.0')
+  require 'capybara/selenium/driver_specializations/chrome_driver'
+
+  Capybara::Selenium::Driver::ChromeDriver.prepend(Module.new do
+    def reset!
+      @last_origin = begin
+        uri = Addressable::URI.parse(current_url) if @browser
+        uri.origin if uri&.scheme&.start_with?('http')
+      rescue StandardError
+        nil
+      end
+      super
+    end
+
+    private
+
+    def execute_cdp(cmd, params = {})
+      super
+    rescue Selenium::WebDriver::Error::InvalidArgumentError
+      raise unless cmd == 'Storage.clearDataForOrigin' && params[:origin] == '*'
+
+      types = params[:storageTypes].to_s.split(',')
+      super('Network.clearBrowserCookies') if types.delete('cookies')
+      super(cmd, params.merge(origin: @last_origin, storageTypes: types.join(','))) if @last_origin && types.any?
+    end
+  end)
+end
+
 Capybara.default_driver = :chrome
 Capybara.server = :webrick
 
@@ -36,36 +67,36 @@ describe "SAML Authentication", type: :feature do
       create_user("you@example.com")
 
       visit 'http://localhost:8020/'
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
       fill_in "Email", with: "you@example.com"
       fill_in "Password", with: "asdf"
       click_on "Sign in"
+      expect(page).to have_current_path("http://localhost:8020/")
       expect(page).to have_content("you@example.com")
-      expect(current_url).to eq("http://localhost:8020/")
     end
 
     it "creates a user on the SP from the IdP attributes" do
       visit 'http://localhost:8020/'
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
       fill_in "Email", with: "you@example.com"
       fill_in "Password", with: "asdf"
       click_on "Sign in"
+      expect(page).to have_current_path("http://localhost:8020/")
       expect(page).to have_content("you@example.com")
       expect(page).to have_content("A User")
-      expect(current_url).to eq("http://localhost:8020/")
     end
 
     it "updates a user on the SP from the IdP attributes" do
       create_user("you@example.com")
 
       visit 'http://localhost:8020/'
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
       fill_in "Email", with: "you@example.com"
       fill_in "Password", with: "asdf"
       click_on "Sign in"
+      expect(page).to have_current_path("http://localhost:8020/")
       expect(page).to have_content("you@example.com")
       expect(page).to have_content("A User")
-      expect(current_url).to eq("http://localhost:8020/")
     end
 
     it "logs a user out of the IdP via the SP" do
@@ -73,16 +104,16 @@ describe "SAML Authentication", type: :feature do
 
       # prove user is still signed in
       visit 'http://localhost:8020/'
+      expect(page).to have_current_path("http://localhost:8020/")
       expect(page).to have_content("you@example.com")
-      expect(current_url).to eq("http://localhost:8020/")
 
       click_on "Log out"
       # confirm the logout response redirected to the SP which in turn attempted to sign the user back in
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
 
       # prove user is now signed out
       visit 'http://localhost:8020/'
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
     end
   end
 
@@ -93,7 +124,7 @@ describe "SAML Authentication", type: :feature do
       visit "http://localhost:#{idp_port}/saml/sp_sign_out"
 
       visit 'http://localhost:8020/'
-      expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
     end
   end
 
@@ -177,7 +208,7 @@ describe "SAML Authentication", type: :feature do
       create_user("you@example.com")
 
       visit 'http://localhost:8020/users/saml/sign_in/?entity_id=http%3A%2F%2Flocalhost%3A8020%2Fsaml%2Fmetadata'
-      expect(current_url).to match(%r(\Ahttp://localhost:8010/saml/auth\?SAMLRequest=))
+      expect(page).to have_current_path(%r(\Ahttp://localhost:8010/saml/auth\?SAMLRequest=), url: true)
     end
   end
 
@@ -204,12 +235,12 @@ describe "SAML Authentication", type: :feature do
         create_user("you@example.com")
 
         visit 'http://localhost:8020/'
-        expect(current_url).to match(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=))
+        expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
         fill_in "Email", with: "you@example.com"
         fill_in "Password", with: "asdf"
         click_on "Sign in"
+        expect(page).to have_current_path("https://www.example.com/")
         expect(page).to have_content(:all, "Example Domain")
-        expect(current_url).to eq("https://www.example.com/")
       end
     end
   end
@@ -248,13 +279,6 @@ describe "SAML Authentication", type: :feature do
     fill_in "Email", with: "you@example.com"
     fill_in "Password", with: "asdf"
     click_on "Sign in"
-    Timeout.timeout(Capybara.default_max_wait_time) do
-      loop do
-        sleep 0.1
-        break if current_url == "http://localhost:8020/"
-      end
-    end
-  rescue Timeout::Error
-    expect(current_url).to eq("http://localhost:8020/")
+    expect(page).to have_current_path("http://localhost:8020/")
   end
 end
