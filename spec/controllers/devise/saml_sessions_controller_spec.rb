@@ -15,12 +15,26 @@ class DeviseController < ApplicationController
 
   def require_no_authentication; end
 
+  def allow_params_authentication!
+    request.env['devise.allow_params_authentication'] = true
+  end
+
   def set_flash_message!(key, kind, _options = {})
     flash[key] = I18n.t("devise.sessions.#{kind}")
   end
 end
 
 class Devise::SessionsController < DeviseController
+  # Adding a callback here also adds it to subclasses that are already loaded,
+  # such as when the app eager loads in CI, so only add it if it's missing.
+  unless _process_action_callbacks.map(&:filter).include?(:allow_params_authentication!)
+    prepend_before_action :allow_params_authentication!, only: :create
+  end
+
+  def create
+    head :ok
+  end
+
   def destroy
     sign_out
     redirect_to after_sign_out_path_for(:user), allow_other_host: true
@@ -58,6 +72,15 @@ describe Devise::SamlSessionsController, type: :controller do
       )
     })
     allow(idp_providers_adapter).to receive(:settings).and_return(settings)
+  end
+
+  describe '#create' do
+    it 'does not allow authentication with password params' do
+      post :create, params: { user: { email: 'you@example.com', password: 'password' } }
+
+      expect(response).to have_http_status(:ok)
+      expect(request.env).not_to have_key('devise.allow_params_authentication')
+    end
   end
 
   describe '#new' do
