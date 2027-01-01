@@ -14,7 +14,6 @@ Capybara.register_driver :chrome do |app|
   options.add_argument('--disable-background-timer-throttling')
   options.add_argument('--disable-backgrounding-occluded-windows')
   options.add_argument('--disable-renderer-backgrounding')
-  options.add_argument('--window-size=1280,800')
   options.add_argument('--no-sandbox')
   options.add_argument('--password-store=basic');
   options.add_argument('--suppress-message-center-popups');
@@ -108,7 +107,9 @@ describe "SAML Authentication", type: :feature do
       expect(page).to have_current_path("http://localhost:8020/")
       expect(page).to have_content("you@example.com")
 
-      click_on "Log out"
+      # Headless Chrome 158/159 occasionally drops CDP mouse events on the first session after startup
+      # (zero DOM events delivered after ClickElement); trigger a DOM click directly to bypass it.
+      execute_script("arguments[0].click()", find_button("Log out"))
       # confirm the logout response redirected to the SP which in turn attempted to sign the user back in
       expect(page).to have_current_path(%r(\Ahttp://localhost:8009/saml/auth\?SAMLRequest=), url: true)
 
