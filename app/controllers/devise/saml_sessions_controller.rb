@@ -4,6 +4,7 @@ class Devise::SamlSessionsController < Devise::SessionsController
   include DeviseSamlAuthenticatable::SamlConfig
 
   skip_before_action :verify_authenticity_token, raise: false
+  skip_before_action :allow_params_authentication!, only: :create, raise: false
   prepend_before_action :store_info_for_sp_initiated_logout, :verify_signed_out_user, only: :destroy
 
   def new
